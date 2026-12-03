@@ -114,6 +114,135 @@ function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","
 // Solicitação a abrir ao carregar (vinda do toque na notificação: empresa.html?id=...).
 let abrirAoCarregar = new URLSearchParams(location.search).get("id");
 
+// ===== SÓ FUNCIONA COM O APP INSTALADO (celular e computador) =====
+// Aberto pelo link no navegador, o Frota Conecta não libera o uso:
+// mostra apenas "Instale o app para continuar". Aberto pelo ícone (app instalado),
+// segue para o login e, depois, para a ativação obrigatória das notificações.
+function fcEhCelular(){ return /Android|iPhone|iPad|iPod|Mobile/i.test(navigator.userAgent) || (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1); }
+function fcAbertoComoApp(){
+  try{
+    if(navigator.standalone === true) return true; // iPhone/iPad pela Tela de Início
+    return ['standalone','fullscreen','minimal-ui','window-controls-overlay'].some(m => matchMedia('(display-mode: '+m+')').matches);
+  }catch(e){ return false; }
+}
+function fcNavegadorInterno(){ return /FBAN|FBAV|Instagram|Line\/|WhatsApp|; wv\)/i.test(navigator.userAgent); }
+function fcEhAndroid(){ return /Android/i.test(navigator.userAgent); }
+function fcNavegadorPC(){
+  const ua = navigator.userAgent;
+  if(/Firefox\//.test(ua)) return 'firefox';
+  if(/Edg\//.test(ua)) return 'edge';
+  if(/Chrome\//.test(ua)) return 'chrome';
+  if(/Safari\//.test(ua) && /Macintosh/.test(ua)) return 'safari';
+  return 'outro';
+}
+
+// Retorna true se mostrou a tela de instalação (o app fica parado nela).
+function portaoInstalacao(){
+  if(fcAbertoComoApp()) return false;
+  window.__fcTelaInstalacao = true;
+  fcRenderInstalacao();
+  if(!window.__fcOuvindoInstalacao){
+    window.__fcOuvindoInstalacao = true;
+    // O convite de instalação do Android pode chegar um pouco depois de abrir a página
+    window.addEventListener('beforeinstallprompt', ()=>{ if(window.__fcTelaInstalacao) setTimeout(fcRenderInstalacao, 0); });
+    window.addEventListener('appinstalled', ()=>{ window.__fcInstalou = true; if(window.__fcTelaInstalacao) fcRenderInstalacao(); });
+  }
+  return true;
+}
+
+async function fcInstalarAgora(){
+  if(!__fcInstallEvt) return;
+  try{
+    __fcInstallEvt.prompt();
+    const r = await __fcInstallEvt.userChoice;
+    if(r && r.outcome === 'accepted') window.__fcInstalou = true;
+  }catch(e){}
+  __fcInstallEvt = null; fcRenderInstalacao();
+}
+
+function fcRenderInstalacao(){
+  const C = FC_PORTAO.cor;
+  const passo = (n, t) => `<div style="display:flex;gap:12px;align-items:flex-start;margin-bottom:12px"><div style="width:26px;height:26px;border-radius:50%;background:${C}33;color:${C};font-weight:800;font-size:13px;display:flex;align-items:center;justify-content:center;flex:none">${n}</div><div style="color:#C8D2EC;font-size:14px;line-height:1.45;padding-top:3px">${t}</div></div>`;
+  const nota = t => `<p style="color:#7C8AAE;font-size:12px;margin-top:14px;line-height:1.45">${t}</p>`;
+  const pc = !fcEhCelular(), nav = pc ? fcNavegadorPC() : '';
+  const jaInstalou = pc
+    ? nota('<b>Já instalou?</b> Clique em <b>"Abrir no app"</b> na barra de endereço, ou abra o Frota Conecta pelo <b>ícone na área de trabalho</b>.')
+    : nota('<b>Já instalou?</b> Feche esta página e abra o <b>Frota Conecta pelo ícone</b> na tela do celular.');
+  let corpo;
+
+  if(window.__fcInstalou){
+    corpo = `
+      <p style="color:#81C784;font-size:15px;font-weight:700;margin-bottom:12px">✅ App instalado!</p>
+      ${pc ? passo(1,'A janela do app deve abrir sozinha. Se não abrir, use o <b>ícone na área de trabalho</b> ou na barra de tarefas.') + passo(2,'Pode fechar esta aba do navegador.')
+           : passo(1,'Feche esta página do navegador.') + passo(2,'Abra o <b>Frota Conecta pelo ícone</b> que apareceu na tela do celular.')}
+      ${passo(3,'Entre com seu nome e PIN e ative as notificações.')}`;
+  } else if(!pc && fcNavegadorInterno()){
+    corpo = `
+      <p style="color:#C8D2EC;font-size:14px;margin-bottom:14px">Você abriu o link por dentro de outro app (WhatsApp, Instagram...). Por aqui não é possível instalar.</p>
+      ${passo(1,'Toque nos <b>três pontinhos ⋮</b> (ou em <b>⬆</b>) no canto da tela.')}
+      ${passo(2,'Escolha <b>"Abrir no navegador"</b> (Chrome ou Safari).')}
+      ${passo(3,'Lá, siga as instruções para instalar.')}`;
+  } else if(!pc && fcEhIOS()){
+    corpo = `
+      ${passo(1,'Toque no botão <b>Compartilhar</b> <span style="display:inline-block;border:1.5px solid #C8D2EC;border-radius:4px;padding:0 5px;font-size:12px">⬆</span> do Safari (na barra de baixo).')}
+      ${passo(2,'Role e toque em <b>"Adicionar à Tela de Início"</b> e depois em <b>Adicionar</b>.')}
+      ${passo(3,'Abra o <b>Frota Conecta pelo novo ícone</b> na tela do celular.')}
+      ${nota('Precisa do iOS 16.4 ou mais novo (Ajustes › Geral › Sobre). Use o Safari.')}
+      ${jaInstalou}`;
+  } else if(!pc && __fcInstallEvt){
+    corpo = `
+      <p style="color:#C8D2EC;font-size:14px;margin-bottom:6px">Toque no botão abaixo e confirme em <b>Instalar</b>. O ícone do Frota Conecta aparece na tela do celular.</p>
+      <button onclick="fcInstalarAgora()" style="width:100%;border-radius:12px;padding:14px;font-weight:700;font-size:15px;cursor:pointer;margin-top:12px;background:${C};color:#10141F;border:none">📲 Instalar o app</button>
+      ${jaInstalou}`;
+  } else if(pc && nav === 'firefox'){
+    corpo = `
+      <p style="color:#C8D2EC;font-size:14px;margin-bottom:14px">O Firefox não instala o Frota Conecta como app.</p>
+      ${passo(1,'Copie o endereço desta página.')}
+      ${passo(2,'Abra no <b>Google Chrome</b> ou no <b>Microsoft Edge</b>.')}
+      ${passo(3,'Lá, siga as instruções para instalar.')}`;
+  } else if(pc && __fcInstallEvt){
+    corpo = `
+      <p style="color:#C8D2EC;font-size:14px;margin-bottom:6px">Clique no botão abaixo e confirme em <b>Instalar</b>. O Frota Conecta abre numa janela própria e ganha um ícone na área de trabalho e na barra de tarefas.</p>
+      <button onclick="fcInstalarAgora()" style="width:100%;border-radius:12px;padding:14px;font-weight:700;font-size:15px;cursor:pointer;margin-top:12px;background:${C};color:#10141F;border:none">💻 Instalar o app</button>
+      ${jaInstalou}`;
+  } else if(pc && nav === 'safari'){
+    corpo = `
+      ${passo(1,'No menu do Safari, clique em <b>Arquivo › Adicionar ao Dock</b>.')}
+      ${passo(2,'Confirme em <b>Adicionar</b>.')}
+      ${passo(3,'Abra o <b>Frota Conecta pelo ícone no Dock</b>.')}
+      ${nota('Se não aparecer a opção, atualize o macOS ou use o Google Chrome.')}
+      ${jaInstalou}`;
+  } else if(pc){
+    corpo = nav === 'edge' ? `
+      ${passo(1,'Clique nos <b>três pontinhos ⋯</b> no canto de cima do Edge.')}
+      ${passo(2,'Vá em <b>Aplicativos › Instalar este site como um aplicativo</b> e confirme em <b>Instalar</b>.')}
+      ${passo(3,'O Frota Conecta abre numa janela própria. Nas próximas vezes, abra pelo <b>ícone na área de trabalho</b> ou na barra de tarefas.')}
+      ${jaInstalou}` : `
+      ${passo(1,'Clique no ícone <b>Instalar</b> <span style="display:inline-block;border:1.5px solid #C8D2EC;border-radius:4px;padding:0 5px;font-size:12px">⊕</span> no canto direito da barra de endereço.')}
+      ${passo(2,'Ou: <b>três pontinhos ⋮ › Transmitir, salvar e compartilhar › Instalar página como app</b>.')}
+      ${passo(3,'Confirme em <b>Instalar</b>. Nas próximas vezes, abra pelo <b>ícone na área de trabalho</b> ou na barra de tarefas.')}
+      ${nota(nav === 'chrome' ? '' : 'Use o Google Chrome ou o Microsoft Edge.')}
+      ${jaInstalou}`;
+  } else {
+    corpo = `
+      ${passo(1,'Toque nos <b>três pontinhos ⋮</b> no canto de cima do navegador.')}
+      ${passo(2,'Toque em <b>"Instalar app"</b> ou <b>"Adicionar à tela inicial"</b> e confirme.')}
+      ${passo(3,'Abra o <b>Frota Conecta pelo ícone</b> na tela do celular.')}
+      ${nota(fcEhAndroid() ? 'Se não aparecer a opção, abra este link no <b>Chrome</b>.' : 'Use o Chrome (Android) ou o Safari (iPhone).')}
+      ${jaInstalou}`;
+  }
+
+  render(`
+    <div style="padding-top:12px">
+      <div style="text-align:center;margin-bottom:18px">
+        <div style="width:72px;height:72px;border-radius:20px;background:${C}22;border:1px solid ${C}55;display:flex;align-items:center;justify-content:center;font-size:36px;margin:0 auto 14px">${pc?'💻':'📲'}</div>
+        <h2 style="font-size:20px;font-weight:800;color:#fff;margin:0 0 4px">Instale o app para continuar</h2>
+        <p style="color:#7C8AAE;font-size:13px;margin:0">O Frota Conecta funciona como app instalado ${pc?'no computador':'no celular'}</p>
+      </div>
+      <div style="background:#1C2333;border:1px solid #2C3550;border-radius:12px;padding:18px">${corpo}</div>
+      <p style="color:#5C6889;font-size:11px;text-align:center;margin-top:14px">Dúvidas: Departamento de Transporte da ALE/RO</p>
+    </div>`);
+}
 var FC_PORTAO = { cor:'#00A896', motivo:'O Frota Conecta avisa no seu celular quando chega uma nova solicitação e quando o gabinete ou a ALE/RO escrevem na conversa.', reserva:' (as novas solicitações continuam chegando por e-mail)' };
 // ===== TELA DE ENTRADA: INSTALAR O APP + ATIVAR NOTIFICAÇÕES =====
 // Aparece logo depois do login enquanto o aparelho não tiver notificação ativa.
@@ -211,8 +340,7 @@ function fcRenderPortao(){
         ? passo(1,'Abra <b>Ajustes › Notificações › Frota Conecta</b> e ligue <b>Permitir Notificações</b>.')
         : passo(1,'Toque no <b>cadeado 🔒</b> (ou em <b>⋮ › Configurações do site</b>) ao lado do endereço.') + passo(2,'Em <b>Notificações</b>, escolha <b>Permitir</b>.')}
       ${passo(fcEhIOS()?2:3,'Volte aqui e toque em <b>Já liberei</b>.')}
-      ${botao('fc-btn-recarregar','🔄 Já liberei','location.reload()',true)}
-      ${pular('Continuar sem notificações'+semNotif)}`;
+      ${botao('fc-btn-recarregar','🔄 Já liberei','location.reload()',true)}`;
   } else {
     corpo = `
       <p style="color:#C8D2EC;font-size:14px;margin-bottom:16px">${FC_PORTAO.motivo}</p>
@@ -753,11 +881,13 @@ if('serviceWorker' in navigator){
   });
 }
 
+if(!portaoInstalacao()){
 if(carregarSessao()){
   $("btn-sair").classList.remove("hidden");
   showHome();
 } else {
   showLogin();
+}
 }
 </script>
 
