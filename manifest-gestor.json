@@ -1,0 +1,16 @@
+{
+  "id": "/frota-app/index.html",
+  "name": "Frota Conecta — Gestor",
+  "short_name": "Frota Gestor",
+  "description": "Painel do gestor da frota da ALE/RO",
+  "start_url": "/frota-app/index.html",
+  "scope": "/frota-app/",
+  "display": "standalone",
+  "background_color": "#10141F",
+  "theme_color": "#2E86D9",
+  "lang": "pt-BR",
+  "icons": [
+    { "src": "icon-192.png", "sizes": "192x192", "type": "image/png", "purpose": "any" },
+    { "src": "icon-512.png", "sizes": "512x512", "type": "image/png", "purpose": "any" }
+  ]
+}
