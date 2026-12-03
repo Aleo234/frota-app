@@ -99,7 +99,12 @@ const MAX_PDFS = 3;
 const MAX_PDF_MB = 4;
 
 function $(id){ return document.getElementById(id); }
-function render(html){ $("main").innerHTML = html; }
+// Depois que o login vence, só a tela de login pode ser desenhada (telas que
+// ainda estavam carregando não passam por cima dela).
+function render(html){
+  if(window._sessaoExpirada && !window._renderLogin) return;
+  $("main").innerHTML = html;
+}
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
 function setErro(id,msg){ $(id).innerHTML = msg?`<div class="erro">⚠ ${msg}</div>`:''; }
 function fmtData(ts){ return ts ? new Date(ts).toLocaleDateString("pt-BR") : "—"; }
@@ -239,8 +244,35 @@ async function api(method, path, body){
     body: body ? JSON.stringify(body) : undefined,
     signal: AbortSignal.timeout(90000)
   });
+  if(res.status===401 && sessionToken && !path.startsWith('/api/usuarios/login')){ sessaoExpirou(); throw new Error(MSG_SESSAO_EXPIRADA); }
+  if(res.ok && method==='POST' && (path==='/api/usuarios/login' || path==='/api/usuarios')) window._sessaoExpirada = false;
   if(!res.ok){ const e = await res.json().catch(()=>({})); throw new Error(e.error||`Erro ${res.status}`); }
   return res.json();
+}
+
+// ===== EXPIRAÇÃO DO LOGIN (12 horas) =====
+// O login vale 12h (definido no servidor). Ao vencer — com o app aberto, ao voltar
+// para ele ou ao abrir de novo — mostra "Sua sessão expirou, entre novamente." e
+// volta para a tela de login.
+const MSG_SESSAO_EXPIRADA = "Sua sessão expirou, entre novamente.";
+function tokenExpiraEm(t){
+  try{ return JSON.parse(atob(String(t).split('.')[1].replace(/-/g,'+').replace(/_/g,'/'))).exp*1000; }catch(e){ return 0; }
+}
+function tokenVencido(t){ const exp = tokenExpiraEm(t); return !exp || Date.now() >= exp; }
+function msgLoginHtml(){
+  const m = window._msgLogin; window._msgLogin = null;
+  return m ? `<div class="erro" style="margin-bottom:14px">⏱ ${m}</div>` : '';
+}
+function verificarSessao(){ if(sessionToken && tokenVencido(sessionToken)) sessaoExpirou(); }
+setInterval(verificarSessao, 30000);
+document.addEventListener('visibilitychange', ()=>{ if(document.visibilityState==='visible') verificarSessao(); });
+function sessaoExpirou(){
+  window._sessaoExpirada = true;
+  session = null; sessionToken = null;
+  try{ localStorage.removeItem("emp_session"); }catch(e){}
+  $("btn-sair").classList.add("hidden");
+  window._msgLogin = MSG_SESSAO_EXPIRADA; window._empAba = 'entrar';
+  showLogin();
 }
 
 function readFileAsDataURL(file){ return new Promise((res,rej)=>{
@@ -257,7 +289,10 @@ function salvarSessao(){
 function carregarSessao(){
   try{
     const s = JSON.parse(localStorage.getItem("emp_session")||"null");
-    if(s?.session && s?.sessionToken){ session = s.session; sessionToken = s.sessionToken; return true; }
+    if(s?.session && s?.sessionToken){
+      if(tokenVencido(s.sessionToken)){ localStorage.removeItem("emp_session"); window._msgLogin = MSG_SESSAO_EXPIRADA; return false; }
+      session = s.session; sessionToken = s.sessionToken; return true;
+    }
   }catch(e){}
   return false;
 }
@@ -270,10 +305,12 @@ function logout(){
 
 // ===== LOGIN =====
 function showLogin(){
+  window._renderLogin = true; setTimeout(()=>{ window._renderLogin = false; }, 0);
   $("btn-sair").classList.add("hidden");
   window._empAba = window._empAba || 'entrar';
   render(`
     <div class="tabs">
+    ${msgLoginHtml()}
       <button class="tab ${window._empAba==='entrar'?'active':''}" onclick="mudarAbaLogin('entrar')">Entrar</button>
       <button class="tab ${window._empAba==='criar'?'active':''}" onclick="mudarAbaLogin('criar')">Criar acesso</button>
     </div>
@@ -361,6 +398,7 @@ async function showHome(){
   if(await portaoNotificacoes(()=>showHome())) return;
   render('<div class="text-center" style="padding-top:40px;color:#7C8AAE">Carregando...</div>');
   try{ manutencoesTmp = await api("GET","/api/manutencoes"); }catch(e){ manutencoesTmp = []; }
+  if(!session) return;
   window._empFiltro = window._empFiltro || 'pendente';
   renderHomeContent();
   if(abrirAoCarregar){
