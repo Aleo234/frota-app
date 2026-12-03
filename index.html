@@ -2596,6 +2596,7 @@ async function renderManutencoes(){
     </div>
     <button onclick="showRelatorioManutencoes()" style="width:100%;padding:10px;border-radius:8px;border:1px solid #2E86D9;background:#2E86D911;color:#2E86D9;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:8px">📄 Relatório de manutenções</button>
     <button onclick="showInspecoes()" style="width:100%;padding:10px;border-radius:8px;border:1px solid #00C2A8;background:#00C2A811;color:#5EEAD4;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:8px">📋 Inspeção Periódica</button>
+    <button onclick="showStatusNotificacoes()" style="width:100%;padding:10px;border-radius:8px;border:1px solid #F5C542;background:#F5C54211;color:#F5C542;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:8px">🔔 Quem recebe notificações</button>
     ${session.role==='gestor'?`<button onclick="showConfigEmailManutencao()" style="width:100%;padding:10px;border-radius:8px;border:1px solid #2C3550;background:transparent;color:#7C8AAE;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:14px">✉️ E-mail de notificação</button>`:''}
     <div id="mn-lista">${renderListaManutencoes(lista)}</div>
   `;
@@ -3028,6 +3029,7 @@ async function showDetalheManutencao(id){
       ${st==='pendente'?`<button onclick="showIniciarManutencao('${id}')" style="flex:1;min-width:110px;padding:10px;border-radius:8px;border:1px solid #00C2A8;background:#00C2A822;color:#5EEAD4;cursor:pointer;font-size:12px;font-weight:700">▶ Iniciar</button>`:''}
       ${st==='andamento'?`<button onclick="showIniciarManutencao('${id}')" style="flex:1;min-width:110px;padding:10px;border-radius:8px;border:1px solid #00C2A8;background:#00C2A822;color:#5EEAD4;cursor:pointer;font-size:12px;font-weight:700">✏ Atualizar resposta</button>`:''}
       ${st!=='concluido'?`<button onclick="showConcluirManutencao('${id}')" style="flex:1;min-width:110px;padding:10px;border-radius:8px;border:1px solid #2E7D32;background:#2E7D3222;color:#81C784;cursor:pointer;font-size:12px;font-weight:700">✅ Concluir</button>`:''}
+      <button onclick="gerarPDFSolicitacaoManut('${id}')" style="flex:1;min-width:110px;padding:10px;border-radius:8px;border:1px solid #2E86D9;background:#2E86D922;color:#8FC1EA;cursor:pointer;font-size:12px;font-weight:700">📄 PDF da solicitação</button>
       <button onclick="showFormManutencao('${id}')" style="flex:1;min-width:110px;padding:10px;border-radius:8px;border:1px solid #3D5A80;background:#3D5A8022;color:#9DB0D6;cursor:pointer;font-size:12px;font-weight:700">✏ Editar</button>
       <button onclick="excluirManutencaoConfirm('${id}')" style="flex:1;min-width:110px;padding:10px;border-radius:8px;border:1px solid #C0392B;background:#C0392B11;color:#FF9B8A;cursor:pointer;font-size:12px;font-weight:700">✕ Excluir</button>
     </div>
@@ -3234,6 +3236,8 @@ function gerarRelatorioManutencoesPDF(){
     <td>${m.dataResposta?new Date(m.dataResposta).toLocaleDateString('pt-BR'):'—'}</td>
     <td>${statusLabelManut(m.status)}</td>
     <td>${m.obsConclusao||'—'}</td>
+    <td>${m.retiradaConfirmadaEm?new Date(m.retiradaConfirmadaEm).toLocaleDateString('pt-BR'):'—'}</td>
+    <td style="white-space:pre-wrap;min-width:180px">${(m.mensagens||[]).length?escM(conversaTextoManut(m,'\n')):'—'}</td>
   </tr>`).join("");
 
   const html=`<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"/><title>Relatório de Manutenções</title>
@@ -3248,12 +3252,203 @@ function gerarRelatorioManutencoesPDF(){
     <div><label>Concluídas</label><p>${concluidas.length}</p></div>
     <div><label>Tempo médio de resposta</label><p>${tempoMedio!=null?dur(tempoMedio):'—'}</p></div>
   </div>
-  <table><thead><tr><th>Placa</th><th>KM</th><th>Cidade</th><th>Setor</th><th>E-mail do setor</th><th>Serviços</th><th>Solicitação</th><th>Descrição</th><th>Resposta da empresa</th><th>Data resposta</th><th>Status</th><th>Serviço executado</th></tr></thead>
+  <table><thead><tr><th>Placa</th><th>KM</th><th>Cidade</th><th>Setor</th><th>E-mail do setor</th><th>Serviços</th><th>Solicitação</th><th>Descrição</th><th>Resposta da empresa</th><th>Data resposta</th><th>Status</th><th>Serviço executado</th><th>Retirada confirmada</th><th>Conversa</th></tr></thead>
   <tbody>${rows}</tbody></table>
   <div class="footer">Frota Conecta · ${fmt(Date.now())}</div>
   <script>window.onload=()=>window.print();<\/script></body></html>`;
   const blob=new Blob([html],{type:"text/html;charset=utf-8"});
   const a=document.createElement("a"); a.href=URL.createObjectURL(blob); a.download="relatorio-manutencoes.html";
+  document.body.appendChild(a); a.click(); document.body.removeChild(a);
+}
+
+// ===== QUEM RECEBE NOTIFICAÇÕES =====
+// Mostra, para cada gabinete (e para a locadora e a equipe), se há aparelho com
+// notificação ativa; se não houver, se os avisos caem no e-mail ou se não chegam.
+let statusNotifTmp = null;
+
+async function showStatusNotificacoes(){
+  render('<div style="text-align:center;padding:40px 0"><span style="color:#7C8AAE">Carregando...</span></div>');
+  try{ statusNotifTmp = await api("GET","/api/push/status"); }
+  catch(e){
+    render(`<button class="volta-btn" onclick="showGestor('manutencoes')">← Voltar</button><div class="erro">⚠ Não foi possível carregar: ${escM(e.message)}</div>`);
+    return;
+  }
+  window._notifFiltro = window._notifFiltro || 'todos';
+  renderStatusNotificacoes();
+}
+
+function situacaoNotif(x, comEmail){
+  if(x.aparelhos>0) return 'ativa';
+  if(comEmail && x.email) return 'email';
+  return comEmail ? 'nada' : 'inativa';
+}
+
+function linhaNotif(x, comEmail){
+  const s = situacaoNotif(x, comEmail);
+  const dt = ts => ts ? new Date(ts).toLocaleDateString('pt-BR') : '';
+  const selo = {
+    ativa:   `<span class="badge" style="background:#2E7D3222;color:#81C784;border:1px solid #2E7D3255">🔔 Ativa</span>`,
+    email:   `<span class="badge" style="background:#2E86D922;color:#8FC1EA;border:1px solid #2E86D955">✉ Só e-mail</span>`,
+    nada:    `<span class="badge" style="background:#C0392B22;color:#FF9B8A;border:1px solid #C0392B55">⚠ Não recebe</span>`,
+    inativa: `<span class="badge" style="background:#2C3550;color:#9DB0D6;border:1px solid #3D4A6B">🔕 Não ativou</span>`,
+  }[s];
+  const sub = s==='ativa'
+    ? `${x.aparelhos} aparelho${x.aparelhos>1?'s':''} · desde ${dt(x.desde)}${x.ultima && x.ultima!==x.desde?` · último em ${dt(x.ultima)}`:''}`
+    : s==='email' ? `Avisos chegam como alerta em ${escM(x.email)}`
+    : s==='nada' ? (x.temAcesso===false ? 'Ainda não criou acesso ao app e não tem e-mail cadastrado' : 'Sem notificação e sem e-mail cadastrado')
+    : 'Nenhum aparelho com notificação ativa';
+  return `<div class="sol-item" style="cursor:default">
+    <div style="min-width:0;flex:1">
+      <div class="sol-title">${escM(x.nome)}${x.temAcesso===false?' <span style="color:#7C8AAE;font-weight:400;font-size:11px">(sem acesso ao app)</span>':''}</div>
+      <div class="sol-sub" style="white-space:normal;overflow:visible;text-overflow:clip;overflow-wrap:anywhere;max-width:none">${sub}</div>
+    </div>
+    ${selo}
+  </div>`;
+}
+
+function renderStatusNotificacoes(){
+  const st = statusNotifTmp; if(!st) return;
+  const f = window._notifFiltro;
+  const gab = st.gabinetes||[];
+  const ativos = gab.filter(x=>x.aparelhos>0).length;
+  const soEmail = gab.filter(x=>!x.aparelhos && x.email).length;
+  const nada = gab.filter(x=>!x.aparelhos && !x.email).length;
+  const ordem = { nada:0, email:1, ativa:2 };
+  let lista = [...gab].sort((a,b)=>ordem[situacaoNotif(a,true)]-ordem[situacaoNotif(b,true)] || a.nome.localeCompare(b.nome,'pt-BR'));
+  if(f==='sem') lista = lista.filter(x=>!x.aparelhos);
+  if(f==='ativa') lista = lista.filter(x=>x.aparelhos>0);
+  const pct = gab.length ? Math.round(ativos*100/gab.length) : 0;
+  const tab = s => s===f
+    ? 'padding:9px;border-radius:8px;border:1px solid #2E86D9;background:#2E86D922;color:#2E86D9;cursor:pointer;font-size:12px;font-weight:700'
+    : 'padding:9px;border-radius:8px;border:1px solid #2C3550;background:transparent;color:#7C8AAE;cursor:pointer;font-size:12px;font-weight:700';
+
+  render(`
+    <button class="volta-btn" onclick="session.role==='atendimento'?showManutencoesAtend():showGestor('manutencoes')">← Voltar</button>
+    <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:14px">
+      <div style="font-weight:800;font-size:16px">🔔 Quem recebe notificações</div>
+      <button onclick="showStatusNotificacoes()" style="background:none;border:none;color:#8FC1EA;font-size:12px;cursor:pointer">↻ Atualizar</button>
+    </div>
+
+    <div class="card">
+      <div style="font-size:13px;color:#C8D2EC;margin-bottom:8px"><b style="font-size:20px;color:#fff">${ativos}</b> de ${gab.length} gabinetes com notificação ativa (${pct}%)</div>
+      <div style="height:8px;background:#10141F;border-radius:99px;overflow:hidden;display:flex;margin-bottom:10px">
+        <div style="width:${gab.length?ativos*100/gab.length:0}%;background:#81C784"></div>
+        <div style="width:${gab.length?soEmail*100/gab.length:0}%;background:#2E86D9"></div>
+        <div style="width:${gab.length?nada*100/gab.length:0}%;background:#C0392B"></div>
+      </div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px 14px;font-size:12px">
+        <span style="color:#81C784">● ${ativos} com notificação</span>
+        <span style="color:#8FC1EA">● ${soEmail} só e-mail</span>
+        <span style="color:#FF9B8A">● ${nada} não recebem</span>
+      </div>
+    </div>
+
+    <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px">
+      <button onclick="window._notifFiltro='todos';renderStatusNotificacoes()" style="${tab('todos')}">Todos</button>
+      <button onclick="window._notifFiltro='sem';renderStatusNotificacoes()" style="${tab('sem')}">Sem notificação</button>
+      <button onclick="window._notifFiltro='ativa';renderStatusNotificacoes()" style="${tab('ativa')}">Com notificação</button>
+    </div>
+
+    <p class="field-label" style="margin:4px 0 8px">Gabinetes / setores</p>
+    ${lista.length ? lista.map(x=>linhaNotif(x,true)).join('') : '<div class="card" style="text-align:center;color:#5C6889">Nenhum gabinete nesta lista.</div>'}
+
+    <p class="field-label" style="margin:18px 0 8px">Locadora</p>
+    ${(st.locadora||[]).length ? st.locadora.map(x=>linhaNotif(x,false)).join('') : '<div class="card" style="color:#5C6889;font-size:12px">A locadora ainda não criou acesso ao app.</div>'}
+
+    <p class="field-label" style="margin:18px 0 8px">Equipe ALE/RO</p>
+    ${(st.equipe||[]).map(x=>linhaNotif(x,false)).join('') || '<div class="card" style="color:#5C6889;font-size:12px">—</div>'}
+
+    <p style="color:#5C6889;font-size:11px;margin-top:14px">A notificação é ativada em cada aparelho, pelo botão "🔔 Ativar notificações" do app. Um aparelho sai da lista quando o celular deixa de aceitar as notificações (app desinstalado ou permissão retirada), o que o sistema percebe no próximo envio.</p>
+  `);
+}
+
+// Conversa em texto corrido, para o relatório geral e o CSV.
+function conversaTextoManut(m, sep){
+  const lado = { ale:"ALE/RO", gabinete:(m.setor||"Gabinete"), locadora:"Locadora" };
+  return (m.mensagens||[]).map(x=>`${new Date(x.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'2-digit',hour:'2-digit',minute:'2-digit'})} – ${lado[x.lado]||x.lado}${x.autor&&x.lado!=='gabinete'?` (${x.autor})`:''}: ${x.texto}`).join(sep);
+}
+
+// PDF completo de UMA solicitação (para juntar ao processo no SEI):
+// dados, fotos, respostas da locadora, linha do tempo, conversa, avisos e retirada.
+async function gerarPDFSolicitacaoManut(id){
+  let m;
+  try{ m = await loadManutencaoCompleta(id); }catch(e){ m = manutencoes.find(x=>x.id===id); }
+  if(!m){ alert("Não foi possível carregar a solicitação."); return; }
+  const e = escM;
+  const dh = ts => ts ? new Date(ts).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'}) : '—';
+  const d = ts => ts ? new Date(ts).toLocaleDateString('pt-BR') : '—';
+  const ladoNome = { ale:"ALE/RO – Departamento de Transporte", gabinete:(m.setor||"Gabinete"), locadora:"Locadora" };
+  const canalTxt = a => !a.ok ? 'Não entregue' : a.canal==='push' ? 'Notificação no celular' : 'E-mail (alerta)';
+
+  // Linha do tempo: abertura, avisos de status, retirada
+  const eventos = [{ em:m.dataSolicitacao||m.criadoEm, t:`Solicitação registrada${m.registradoPor?` por ${m.registradoPor}`:''}` }];
+  (m.avisos||[]).filter(a=>a.tipo!=='mensagem').forEach(a=>eventos.push({ em:a.em, t:`${ROTULO_AVISO_MANUT[a.tipo]||a.tipo}${a.por?` (por ${a.por})`:''}` }));
+  if(m.retiradaConfirmadaEm) eventos.push({ em:m.retiradaConfirmadaEm, t:`Retirada do veículo confirmada pelo solicitante${m.retiradaConfirmadaPor?` (${m.retiradaConfirmadaPor})`:''}` });
+  eventos.sort((a,b)=>(a.em||0)-(b.em||0));
+
+  const fotos = (m.fotos||[]).map((src,i)=>`<div class="foto"><img src="${src}"/><span>Foto ${i+1}</span></div>`).join('');
+  const conversa = (m.mensagens||[]).map(x=>`<tr><td class="nw">${dh(x.em)}</td><td>${e(ladoNome[x.lado]||x.lado)}${x.autor&&x.lado!=='gabinete'?`<br/><small>${e(x.autor)}</small>`:''}</td><td class="pre">${e(x.texto)}</td></tr>`).join('');
+  const avisos = (m.avisos||[]).map(a=>`<tr><td class="nw">${dh(a.em)}</td><td>${e(ROTULO_AVISO_MANUT[a.tipo]||a.tipo)}</td><td>${canalTxt(a)}</td><td>${e(a.por||'—')}</td><td>${e(a.detalhe||'')}</td></tr>`).join('');
+
+  const html = `<!DOCTYPE html><html lang="pt-BR"><head><meta charset="UTF-8"/><title>Solicitação de manutenção ${e(m.placa)}</title>
+  <style>
+    body{font-family:Arial,sans-serif;font-size:11px;color:#1a1a2e;margin:18px}
+    .cab{display:flex;align-items:center;gap:12px;border-bottom:2px solid #2E86D9;padding-bottom:10px;margin-bottom:14px}
+    .cab img{width:46px;height:auto}.cab h1{font-size:15px;margin:0}.cab p{margin:2px 0 0;color:#555;font-size:11px}
+    h2{font-size:12px;text-transform:uppercase;color:#2E86D9;margin:16px 0 6px;border-bottom:1px solid #dfe5f0;padding-bottom:3px}
+    .grid{display:grid;grid-template-columns:repeat(3,1fr);gap:6px 14px}.grid label{display:block;font-size:9px;text-transform:uppercase;color:#7C8AAE}.grid p{margin:1px 0 0;font-size:11px}
+    .pre{white-space:pre-wrap;overflow-wrap:anywhere}.caixa{background:#f5f8fd;border:1px solid #dfe5f0;border-radius:6px;padding:8px 10px}
+    table{width:100%;border-collapse:collapse}th{background:#2E86D9;color:#fff;text-align:left;font-size:9px;text-transform:uppercase;padding:5px 6px}
+    td{border-bottom:1px solid #e3e8f2;padding:5px 6px;vertical-align:top}td small{color:#7C8AAE}.nw{white-space:nowrap}
+    .fotos{display:grid;grid-template-columns:repeat(4,1fr);gap:6px}.foto img{width:100%;height:110px;object-fit:cover;border-radius:4px;border:1px solid #dfe5f0}.foto span{display:block;font-size:9px;color:#7C8AAE;text-align:center}
+    .ok{color:#2E7D32;font-weight:bold}.vazio{color:#7C8AAE}
+    .footer{margin-top:18px;font-size:9px;color:#888;text-align:center;border-top:1px solid #dfe5f0;padding-top:6px}
+    @media print{@page{size:A4;margin:12mm}h2{break-after:avoid}tr,.foto{break-inside:avoid}}
+  </style></head><body>
+  <div class="cab"><img src="${LOGO_ALERO}"/><div>
+    <h1>Solicitação de Manutenção — ${e(m.placa)}</h1>
+    <p>Assembleia Legislativa do Estado de Rondônia · Departamento de Transporte</p>
+    <p>Situação: <b>${statusLabelManut(m.status)}</b>${m.retiradaConfirmadaEm?' · <span class="ok">Retirada confirmada</span>':''} · Gerado em ${dh(Date.now())}${session?.nome?` por ${e(session.nome)}`:''}</p>
+  </div></div>
+
+  <h2>1. Dados da solicitação</h2>
+  <div class="grid">
+    <div><label>Placa</label><p>${e(m.placa)}</p></div>
+    <div><label>KM na solicitação</label><p>${m.km?Number(m.km).toLocaleString('pt-BR')+' km':'—'}</p></div>
+    <div><label>Cidade do atendimento</label><p>${e(m.cidadeAtendimento||'—')}</p></div>
+    <div><label>Setor/Gabinete</label><p>${e(m.setor||'—')}</p></div>
+    <div><label>E-mail do setor</label><p>${e(m.emailSetor||'—')}</p></div>
+    <div><label>Registrado por</label><p>${e(m.registradoPor||'—')}</p></div>
+    <div><label>Data da solicitação</label><p>${d(m.dataSolicitacao)}</p></div>
+    <div><label>Data de resposta/conclusão</label><p>${d(m.dataResposta)}</p></div>
+    <div><label>Serviços</label><p>${e(resumoServicos(m))}</p></div>
+  </div>
+  ${m.descricao?`<p style="margin:8px 0 2px;font-size:9px;text-transform:uppercase;color:#7C8AAE">Descrição do motivo</p><div class="caixa pre">${e(m.descricao)}</div>`:''}
+  ${fotos?`<h2>2. Fotos enviadas pelo solicitante</h2><div class="fotos">${fotos}</div>`:''}
+
+  <h2>${fotos?'3':'2'}. Respostas da locadora</h2>
+  <p style="margin:0 0 2px;font-size:9px;text-transform:uppercase;color:#7C8AAE">Orientação${m.respostaAtualizadaEm?` (atualizada em ${dh(m.respostaAtualizadaEm)})`:''}</p>
+  <div class="caixa pre">${m.respostaEmpresa?e(m.respostaEmpresa):'<span class="vazio">—</span>'}</div>
+  <p style="margin:8px 0 2px;font-size:9px;text-transform:uppercase;color:#7C8AAE">Serviço executado / conclusão</p>
+  <div class="caixa pre">${m.obsConclusao?e(m.obsConclusao):'<span class="vazio">—</span>'}</div>
+
+  <h2>${fotos?'4':'3'}. Linha do tempo</h2>
+  <table><thead><tr><th style="width:120px">Data e hora</th><th>Evento</th></tr></thead>
+  <tbody>${eventos.map(x=>`<tr><td class="nw">${dh(x.em)}</td><td>${e(x.t)}</td></tr>`).join('')}</tbody></table>
+
+  <h2>${fotos?'5':'4'}. Conversa (gabinete, ALE/RO e locadora)</h2>
+  ${conversa?`<table><thead><tr><th style="width:120px">Data e hora</th><th style="width:160px">Quem</th><th>Mensagem</th></tr></thead><tbody>${conversa}</tbody></table>`:'<p class="vazio">Nenhuma mensagem registrada.</p>'}
+
+  <h2>${fotos?'6':'5'}. Avisos enviados ao solicitante</h2>
+  ${avisos?`<table><thead><tr><th style="width:120px">Data e hora</th><th>Aviso</th><th>Canal</th><th>Por</th><th>Detalhe</th></tr></thead><tbody>${avisos}</tbody></table>`:'<p class="vazio">Nenhum aviso registrado.</p>'}
+
+  <div class="footer">Av. Farquar, 2562 - Bairro Arigolândia - CEP 76801-189 - Porto Velho/RO · www.al.ro.leg.br<br/>Documento gerado pelo Frota Conecta em ${dh(Date.now())} · Solicitação ${e(m.id)}</div>
+  <script>window.onload=()=>window.print();<\/script>
+  </body></html>`;
+
+  const blob = new Blob([html],{type:"text/html;charset=utf-8"});
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement("a"); a.href=url; a.target="_blank"; a.rel="noopener";
   document.body.appendChild(a); a.click(); document.body.removeChild(a);
 }
 
@@ -3265,7 +3460,7 @@ function csvEscapeManut(v){
 function gerarRelatorioManutencoesCSV(){
   const lista = filtrarManutencoesRelatorio();
   if(!lista) return;
-  const header = ['Placa','KM','Cidade','Setor','Email do setor','Servicos','Data solicitacao','Descricao','Resposta da empresa','Data resposta','Status','Servico executado'];
+  const header = ['Placa','KM','Cidade','Setor','Email do setor','Servicos','Data solicitacao','Descricao','Resposta da empresa','Data resposta','Status','Servico executado','Retirada confirmada','Conversa'];
   const linhas = lista.map(m=>[
     m.placa,
     m.km||'',
@@ -3278,7 +3473,9 @@ function gerarRelatorioManutencoesCSV(){
     m.respostaEmpresa||'',
     m.dataResposta?new Date(m.dataResposta).toLocaleDateString('pt-BR'):'',
     statusLabelManut(m.status),
-    m.obsConclusao||''
+    m.obsConclusao||'',
+    m.retiradaConfirmadaEm?new Date(m.retiradaConfirmadaEm).toLocaleDateString('pt-BR'):'',
+    conversaTextoManut(m,' | ')
   ].map(csvEscapeManut).join(';'));
   const csv = '\uFEFF'+[header.map(csvEscapeManut).join(';'), ...linhas].join('\r\n');
   const blob = new Blob([csv],{type:'text/csv;charset=utf-8'});
