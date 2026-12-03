@@ -57,6 +57,28 @@ input,textarea,button,select{font-family:inherit}
 .success-icon{width:64px;height:64px;background:#2E7D3222;border-radius:50%;display:flex;align-items:center;justify-content:center;font-size:32px;margin:0 auto 16px}
 .text-center{text-align:center}
 .hidden{display:none!important}
+.novo{display:inline-flex;align-items:center;gap:5px;background:#C0392B;color:#fff;border-radius:999px;padding:2px 9px;font-size:10px;font-weight:800;margin-top:5px}
+.aviso-novas{background:#C0392B18;border:1px solid #C0392B66;color:#FFB4A8;border-radius:10px;padding:10px 12px;margin-bottom:12px;font-size:13px;font-weight:700}
+.texto-resp{color:#C8D2EC;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere}
+.tl{list-style:none;margin:0;padding:0}
+.tl li{position:relative;padding:0 0 12px 18px;border-left:2px solid #2C3550;margin-left:5px}
+.tl li:last-child{padding-bottom:0}
+.tl li::before{content:"";position:absolute;left:-6px;top:3px;width:10px;height:10px;border-radius:50%;background:var(--c,#2E86D9)}
+.tl b{display:block;font-size:13px;color:#fff}
+.tl span{font-size:11px;color:#7C8AAE}
+.cv-lista{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.cv-msg{max-width:86%;border-radius:12px;padding:8px 12px;font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere}
+.cv-msg small{display:block;font-size:10px;font-weight:700;margin-bottom:3px;white-space:normal}
+.cv-msg time{display:block;font-size:10px;color:#7C8AAE;margin-top:3px;text-align:right}
+.cv-eu{align-self:flex-end;background:#2E86D933;border:1px solid #2E86D966;border-bottom-right-radius:3px}
+.cv-eu small{color:#8FC1EA}
+.cv-ale{align-self:flex-start;background:#10141F;border:1px solid #2C3550;border-bottom-left-radius:3px}
+.cv-ale small{color:#C8D2EC}
+.cv-locadora{align-self:flex-start;background:#00C2A814;border:1px solid #00C2A855;border-bottom-left-radius:3px}
+.cv-locadora small{color:#5EEAD4}
+.cv-vazio{color:#7C8AAE;font-size:12px;margin-bottom:12px}
+.convite{background:#2E86D911;border:1px solid #2E86D955;border-radius:10px;padding:14px;margin-top:16px;text-align:left}
+.convite p{color:#C8D2EC;font-size:13px;margin-bottom:10px}
 .spinner{display:inline-block;width:18px;height:18px;border:2px solid transparent;border-top-color:currentColor;border-radius:50%;animation:spin .8s linear infinite}
 @keyframes spin{to{transform:rotate(360deg)}}
 </style>
@@ -88,6 +110,12 @@ function render(html){ $("main").innerHTML = html; }
 function uid(){ return Date.now().toString(36)+Math.random().toString(36).slice(2,8); }
 function setErro(id,msg){ $(id).innerHTML = msg?`<div class="erro">⚠ ${msg}</div>`:''; }
 function fmtData(ts){ return ts ? new Date(ts).toLocaleDateString("pt-BR") : "—"; }
+function fmtDataHora(ts){ return ts ? new Date(ts).toLocaleString("pt-BR",{day:"2-digit",month:"2-digit",year:"numeric",hour:"2-digit",minute:"2-digit"}) : "—"; }
+// Escapa texto vindo do servidor antes de colocar no HTML (a resposta da
+// empresa é colada do WhatsApp e pode ter qualquer caractere).
+function esc(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+// Solicitação a abrir assim que a lista carregar (vinda do toque na notificação ou do link do e-mail).
+let abrirAoCarregar = new URLSearchParams(location.search).get("id");
 
 async function api(method, path, body){
   const headers = {"Content-Type":"application/json"};
@@ -222,6 +250,18 @@ async function showHome(){
   try{ minhasManutTmp = await api("GET","/api/manutencoes"); }catch(e){ minhasManutTmp = []; }
   window._setorFiltroStatus = window._setorFiltroStatus || 'pendente';
   renderHomeConteudo();
+  if(abrirAoCarregar){
+    const id = abrirAoCarregar; abrirAoCarregar = null;
+    try{ history.replaceState(null, "", location.pathname); }catch(e){}
+    if(minhasManutTmp.some(m=>m.id===id)) mostrarDetalhe(id);
+  }
+}
+
+// Recarrega a lista e abre uma solicitação (usado pelo toque na notificação).
+async function abrirSolicitacao(id){
+  if(!session) { abrirAoCarregar = id; return; }
+  try{ minhasManutTmp = await api("GET","/api/manutencoes"); }catch(e){}
+  if(minhasManutTmp.some(m=>m.id===id)) mostrarDetalhe(id); else showHome();
 }
 
 function renderHomeConteudo(){
@@ -237,12 +277,14 @@ function renderHomeConteudo(){
   if(filtro!=='todas') lista = lista.filter(m=>(m.status||'pendente')===filtro);
   if(busca) lista = lista.filter(m=>(m.placa||'').toLowerCase().includes(busca)||(m.servicos||[]).join(' ').toLowerCase().includes(busca));
   lista.sort((a,b)=>(b.criadoEm||0)-(a.criadoEm||0));
+  const novas = minhasManutTmp.filter(m=>m.novaAtualizacao).length;
 
   render(`
     <div class="card text-center" style="padding:20px">
       <p style="color:#7C8AAE;font-size:12px">Logado como</p>
-      <p style="font-weight:800;font-size:16px;margin-top:2px">${session.nome}</p>
+      <p style="font-weight:800;font-size:16px;margin-top:2px">${esc(session.nome)}</p>
     </div>
+    ${novas?`<button class="aviso-novas" style="width:100%;text-align:left;cursor:pointer" onclick="mudarFiltroSetor('todas')">🔔 ${novas} ${novas>1?'solicitações com novas atualizações':'solicitação com nova atualização'}. Toque para ver.</button>`:''}
 
     <div style="display:grid;grid-template-columns:1fr 1fr 1fr;gap:8px;margin-bottom:12px">
       <div class="card" style="padding:12px;text-align:center">
@@ -296,8 +338,9 @@ function renderLista(lista){
     return `
       <button class="sol-item" onclick='mostrarDetalhe(${JSON.stringify(m.id)})'>
         <div style="min-width:0;flex:1">
-          <div class="sol-title">🔧 ${m.placa} — ${servicos}</div>
+          <div class="sol-title">🔧 ${esc(m.placa)} — ${esc(servicos)}</div>
           <div class="sol-sub">Solicitado em ${fmtData(m.dataSolicitacao)}</div>
+          ${m.novaAtualizacao?'<span class="novo">● Nova atualização</span>':''}
         </div>
         ${badgeStatus(m.status)}
       </button>`;
@@ -308,32 +351,117 @@ async function mostrarDetalhe(id){
   if(!minhasManutTmp.length){ try{ minhasManutTmp = await api("GET","/api/manutencoes"); }catch(e){} }
   const m = minhasManutTmp.find(x=>x.id===id);
   if(!m) return;
+  // Abriu a solicitação: apaga o selo "nova atualização" (no servidor e na lista local).
+  if(m.novaAtualizacao){
+    m.novaAtualizacao = false;
+    api("POST",`/api/manutencoes/${encodeURIComponent(m.id)}/lida`).catch(()=>{});
+  }
   const servicos = (m.servicos&&m.servicos.length)?m.servicos.join(", "):(m.tipoServico||"Manutenção");
   render(`
     <button class="volta-btn" onclick="showHome()">← Voltar</button>
     <div class="card">
       <div style="display:flex;justify-content:space-between;align-items:flex-start">
         <div>
-          <div style="font-weight:800;font-size:17px">🔧 ${m.placa}</div>
-          <div style="color:#7C8AAE;font-size:13px;margin-top:2px">${servicos}</div>
+          <div style="font-weight:800;font-size:17px">🔧 ${esc(m.placa)}</div>
+          <div style="color:#7C8AAE;font-size:13px;margin-top:2px">${esc(servicos)}</div>
         </div>
         ${badgeStatus(m.status)}
       </div>
-      ${m.descricao?`<p style="color:#C8D2EC;font-size:13px;margin-top:12px">${m.descricao}</p>`:''}
+      ${m.descricao?`<p class="texto-resp" style="margin-top:12px">${esc(m.descricao)}</p>`:''}
       ${m.pdfs?.length?`<div style="margin-top:12px">${m.pdfs.map(p=>`<a href="${p.data}" download="${p.name}" style="display:flex;align-items:center;gap:8px;background:#10141F;border:1px solid #2C3550;border-radius:8px;padding:8px 10px;margin-bottom:6px;color:#8FC1EA;font-size:12px;text-decoration:none">📎 ${p.name}</a>`).join('')}</div>`:''}
     </div>
     <div class="card">
       <div class="data-grid">
         <div class="data-item"><label>KM na solicitação</label><p>${m.km?Number(m.km).toLocaleString('pt-BR')+' km':'—'}</p></div>
-        <div class="data-item"><label>Cidade do atendimento</label><p>${m.cidadeAtendimento||'—'}</p></div>
+        <div class="data-item"><label>Cidade do atendimento</label><p>${esc(m.cidadeAtendimento||'—')}</p></div>
         <div class="data-item"><label>Data da solicitação</label><p>${fmtData(m.dataSolicitacao)}</p></div>
         <div class="data-item"><label>Data de resposta</label><p>${fmtData(m.dataResposta)}</p></div>
       </div>
-      ${m.respostaEmpresa?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#5EEAD4">Resposta da empresa</p><p style="color:#C8D2EC;font-size:13px">${m.respostaEmpresa}</p></div>`:''}
-      ${m.obsConclusao?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#81C784">Serviço executado</p><p style="color:#C8D2EC;font-size:13px">${m.obsConclusao}</p></div>`:''}
+      ${m.respostaEmpresa?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#5EEAD4">Orientação da locadora${m.respostaAtualizadaEm?` · atualizada em ${fmtDataHora(m.respostaAtualizadaEm)}`:''}</p><p class="texto-resp">${esc(m.respostaEmpresa)}</p></div>`:''}
+      ${m.obsConclusao?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#81C784">Serviço executado</p><p class="texto-resp">${esc(m.obsConclusao)}</p></div>`:''}
+      ${m.status==='concluido'?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550" id="dt-retirada">${renderRetirada(m)}</div>`:''}
       ${m.pdfsResposta?.length?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#5EEAD4;margin-bottom:8px">Anexos da empresa</p>${m.pdfsResposta.map(p=>`<a href="${p.data}" download="${p.name}" style="display:flex;align-items:center;gap:8px;background:#10141F;border:1px solid #2C3550;border-radius:8px;padding:8px 10px;margin-bottom:6px;color:#5EEAD4;font-size:12px;text-decoration:none">📎 ${p.name}</a>`).join('')}</div>`:''}
     </div>
+    <div class="card">
+      <p class="field-label" style="margin-bottom:12px">Andamento</p>
+      ${renderLinhaTempo(m)}
+    </div>
+    <div class="card" id="cv-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <p class="field-label" style="margin:0">💬 Conversa</p>
+        <button onclick='abrirSolicitacao(${JSON.stringify(m.id)})' style="background:none;border:none;color:#8FC1EA;font-size:12px;cursor:pointer">↻ Atualizar</button>
+      </div>
+      ${renderConversa(m)}
+      <textarea class="field-textarea" id="cv-texto" rows="3" maxlength="2000" style="margin-bottom:8px" placeholder="Escreva para a ALE/RO e a locadora (dúvidas, oficina não atendeu, outra data...)"></textarea>
+      <div id="cv-erro"></div>
+      <button class="btn btn-primary" id="cv-btn" onclick='enviarMensagem(${JSON.stringify(m.id)})'>💬 Enviar mensagem</button>
+    </div>
   `);
+}
+
+// Conversa da solicitação: gabinete (eu), ALE/RO e locadora.
+function renderConversa(m){
+  const msgs = m.mensagens || [];
+  if(!msgs.length) return `<p class="cv-vazio">Nenhuma mensagem ainda. Tem alguma dúvida sobre esta solicitação? Escreva abaixo — a ALE/RO e a locadora recebem na hora.</p>`;
+  const quem = { gabinete:"Você", ale:"ALE/RO – Transporte", locadora:"Locadora" };
+  return `<div class="cv-lista">${msgs.map(x=>{
+    const cls = x.lado==='gabinete' ? 'cv-eu' : x.lado==='locadora' ? 'cv-locadora' : 'cv-ale';
+    const nome = x.lado==='gabinete' ? 'Você' : `${quem[x.lado]||''}${x.autor?` · ${esc(x.autor)}`:''}`;
+    return `<div class="cv-msg ${cls}"><small>${nome}</small>${esc(x.texto)}<time>${fmtDataHora(x.em)}</time></div>`;
+  }).join('')}</div>`;
+}
+
+async function enviarMensagem(id){
+  const texto = $("cv-texto")?.value?.trim();
+  if(!texto){ setErro("cv-erro","Escreva a mensagem."); return; }
+  const btn = $("cv-btn");
+  btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>';
+  try{
+    const msg = await api("POST",`/api/manutencoes/${encodeURIComponent(id)}/mensagens`, { texto });
+    const m = minhasManutTmp.find(x=>x.id===id);
+    if(m) m.mensagens = [...(m.mensagens||[]), msg];
+    mostrarDetalhe(id);
+    $("cv-card")?.scrollIntoView({ block:"end" });
+  }catch(e){
+    setErro("cv-erro","Não foi possível enviar: "+e.message);
+    btn.disabled = false; btn.innerHTML = '💬 Enviar mensagem';
+  }
+}
+
+// Linha do tempo: abertura + cada aviso enviado + confirmação de retirada.
+function renderLinhaTempo(m){
+  const rotulos = { andamento:["Em andamento","#5EEAD4"], atualizacao:["Orientação da locadora atualizada","#F5C542"], concluido:["Serviço concluído","#81C784"] };
+  const itens = [{ t:"Solicitação enviada à locadora", em:m.dataSolicitacao||m.criadoEm, c:"#2E86D9" }];
+  (m.avisos||[]).forEach(a=>{ const r = rotulos[a.tipo]; if(r) itens.push({ t:r[0], em:a.em, c:r[1] }); });
+  // Solicitações antigas, de antes dos avisos automáticos: mostra o status atual.
+  if(!(m.avisos||[]).length && m.status==='andamento') itens.push({ t:"Em andamento", em:m.dataResposta, c:"#5EEAD4" });
+  if(!(m.avisos||[]).length && m.status==='concluido') itens.push({ t:"Serviço concluído", em:m.dataResposta, c:"#81C784" });
+  if(m.retiradaConfirmadaEm) itens.push({ t:"Retirada do veículo confirmada", em:m.retiradaConfirmadaEm, c:"#81C784" });
+  return `<ul class="tl">${itens.map(i=>`<li style="--c:${i.c}"><b>${esc(i.t)}</b><span>${i.em?fmtDataHora(i.em):''}</span></li>`).join('')}</ul>`;
+}
+
+function renderRetirada(m){
+  if(m.retiradaConfirmadaEm){
+    return `<div class="success" style="margin:0">✅ Retirada do veículo confirmada em ${fmtDataHora(m.retiradaConfirmadaEm)}.</div>`;
+  }
+  return `
+    <p style="color:#C8D2EC;font-size:13px;margin-bottom:10px">Já retirou o veículo da oficina? Confirme para encerrar a solicitação.</p>
+    <div id="rt-erro"></div>
+    <button class="btn btn-primary" id="rt-btn" style="background:#81C784" onclick='confirmarRetirada(${JSON.stringify(m.id)})'>✅ Confirmar retirada do veículo</button>`;
+}
+
+async function confirmarRetirada(id){
+  const btn = $("rt-btn");
+  if(btn){ btn.disabled = true; btn.innerHTML = '<span class="spinner"></span>'; }
+  try{
+    const r = await api("POST",`/api/manutencoes/${encodeURIComponent(id)}/retirada`);
+    const m = minhasManutTmp.find(x=>x.id===id);
+    if(m){ m.retiradaConfirmadaEm = r.retiradaConfirmadaEm; m.novaAtualizacao = false; }
+    mostrarDetalhe(id);
+  }catch(e){
+    setErro("rt-erro", e.message);
+    if(btn){ btn.disabled = false; btn.innerHTML = '✅ Confirmar retirada do veículo'; }
+  }
 }
 
 // ===== NOVA SOLICITAÇÃO =====
@@ -565,8 +693,9 @@ function showConfirmacao(r){
     <div class="text-center" style="padding-top:24px">
       <div class="success-icon">✅</div>
       <h2 style="font-size:18px;font-weight:800;margin-bottom:8px">Solicitação enviada!</h2>
-      <p style="color:#7C8AAE;font-size:13px;margin-bottom:16px">A solicitação para o veículo ${r.placa} foi registrada.</p>
+      <p style="color:#7C8AAE;font-size:13px;margin-bottom:16px">A solicitação para o veículo ${esc(r.placa)} foi registrada.</p>
       ${emailBlock}
+      ${conviteNotificacao()}
       <button class="btn btn-primary" style="margin-top:16px" onclick="showFormSolicitacao()">🔧 Nova solicitação</button>
       <button class="btn btn-ghost" style="margin-top:10px" onclick="showHome()">Ver minhas solicitações</button>
     </div>
@@ -742,6 +871,22 @@ function renderBotaoNotificacao(){
   return `<button onclick="ativarNotificacoes()" style="width:100%;padding:10px;border-radius:8px;border:1px solid #2E86D9;background:#2E86D911;color:#2E86D9;cursor:pointer;font-size:13px;font-weight:700;margin-bottom:16px">🔔 Ativar notificações</button>`;
 }
 
+// Convite mostrado depois de enviar uma solicitação, só para quem ainda não ativou.
+function conviteNotificacao(){
+  if(!('serviceWorker' in navigator) || !('PushManager' in window)) {
+    return `<div class="convite"><p>📧 Quando houver novidade nesta solicitação, você recebe um e-mail pedindo para abrir o app. Toda a conversa fica aqui no Frota Conecta.</p></div>`;
+  }
+  if(Notification.permission === 'granted') {
+    return `<div class="convite"><p style="margin:0">🔔 Você vai ser avisado no celular quando a solicitação andar.</p></div>`;
+  }
+  return `<div class="convite">
+    <p>🔔 Quer ser avisado no celular quando a solicitação andar ou chegar mensagem da ALE/RO ou da locadora? Sem notificações, você recebe só um e-mail pedindo para abrir o app.</p>
+    ${Notification.permission === 'denied'
+      ? `<p style="color:#FF9B8A;margin:0">As notificações estão bloqueadas neste aparelho. Ative nas configurações do navegador.</p>`
+      : `<button class="btn btn-primary" onclick="ativarNotificacoes()">🔔 Ativar notificações</button>`}
+  </div>`;
+}
+
 async function ativarNotificacoes(){
   try{
     const permissao = await Notification.requestPermission();
@@ -763,6 +908,10 @@ async function ativarNotificacoes(){
 if('serviceWorker' in navigator){
   window.addEventListener('load', ()=>{
     navigator.serviceWorker.register('sw-manutencao.js').catch(()=>{});
+  });
+  // Toque na notificação com o app já aberto: o service worker manda abrir a solicitação.
+  navigator.serviceWorker.addEventListener('message', e=>{
+    if(e.data?.type === 'abrir-solicitacao' && e.data.id) abrirSolicitacao(e.data.id);
   });
 }
 

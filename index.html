@@ -112,6 +112,17 @@ iframe{width:100%;height:70vh;border-radius:12px;border:1px solid #2C3550}
 .choice-icon{width:40px;height:40px;border-radius:10px;display:flex;align-items:center;justify-content:center;font-size:20px;flex-shrink:0}
 .choice-title{color:#fff;font-weight:700;font-size:14px}
 .choice-sub{color:#7C8AAE;font-size:12px;margin-top:2px}
+/* Conversa da solicitação de manutenção (gabinete, ALE/RO e locadora) */
+.cv-lista{display:flex;flex-direction:column;gap:8px;margin-bottom:12px}
+.cv-msg{max-width:86%;border-radius:12px;padding:8px 12px;font-size:13px;line-height:1.45;white-space:pre-wrap;overflow-wrap:anywhere;color:#fff}
+.cv-msg small{display:block;font-size:10px;font-weight:700;margin-bottom:3px;white-space:normal}
+.cv-msg time{display:block;font-size:10px;color:#7C8AAE;margin-top:3px;text-align:right}
+.cv-ale{align-self:flex-end;background:#2E86D933;border:1px solid #2E86D966;border-bottom-right-radius:3px}
+.cv-ale small{color:#8FC1EA}
+.cv-gabinete{align-self:flex-start;background:#10141F;border:1px solid #2C3550;border-bottom-left-radius:3px}
+.cv-gabinete small{color:#F5C542}
+.cv-locadora{align-self:flex-start;background:#00C2A814;border:1px solid #00C2A855;border-bottom-left-radius:3px}
+.cv-locadora small{color:#5EEAD4}
 </style>
 </head>
 <body>
@@ -2460,6 +2471,92 @@ function diasEmAbertoManut(m){
   return Math.floor((Date.now()-m.dataSolicitacao)/86400000);
 }
 
+// ===== Avisos automáticos ao solicitante (push ou e-mail, enviados pelo servidor) =====
+function escM(s){ return String(s ?? "").replace(/[&<>"']/g, c => ({"&":"&amp;","<":"&lt;",">":"&gt;",'"':"&quot;","'":"&#39;"}[c])); }
+const ROTULO_AVISO_MANUT = { andamento:"Em andamento", atualizacao:"Resposta atualizada", concluido:"Concluída", mensagem:"Mensagem" };
+
+function ultimoAvisoManut(m){ const a = m.avisos||[]; return a.length ? a[a.length-1] : null; }
+
+// Linha curta para a lista: por onde foi o último aviso e se a retirada foi confirmada.
+function linhaAvisoManut(m){
+  const partes = [];
+  if(m.naoLidaGestor) partes.push(`<span style="background:#C0392B;color:#fff;border-radius:999px;padding:1px 8px">● Novidade</span>`);
+  const a = ultimoAvisoManut(m);
+  if(a){
+    if(!a.ok) partes.push(`<span style="color:#FF9B8A">⚠ Aviso não entregue</span>`);
+    else if(a.canal==='push') partes.push(`<span style="color:#8FC1EA">🔔 Avisado no celular</span>`);
+    else partes.push(`<span style="color:#8FC1EA">✉ Avisado por e-mail</span>`);
+  }
+  if(m.retiradaConfirmadaEm) partes.push(`<span style="color:#81C784">✅ Retirada confirmada</span>`);
+  return partes.length ? `<div style="font-size:11px;font-weight:700;margin-top:3px;display:flex;flex-wrap:wrap;gap:4px 10px">${partes.join('')}</div>` : '';
+}
+
+// Card do detalhe: histórico de avisos enviados ao solicitante.
+function renderAvisosManut(m, enviando){
+  const avisos = [...(m.avisos||[])].reverse();
+  const falhou = ultimoAvisoManut(m)?.ok === false;
+  const itens = avisos.map(a=>{
+    const icone = !a.ok ? '⚠' : a.canal==='push' ? '🔔' : '✉';
+    const canal = !a.ok ? 'Não entregue' : a.canal==='push' ? 'Notificação no celular' : 'E-mail';
+    const cor = a.ok ? '#C8D2EC' : '#FF9B8A';
+    return `<div style="display:flex;gap:10px;padding:8px 0;border-top:1px solid #2C3550">
+      <div style="font-size:16px;line-height:1.2">${icone}</div>
+      <div style="min-width:0;flex:1">
+        <div style="color:${cor};font-size:13px;font-weight:700">${escM(ROTULO_AVISO_MANUT[a.tipo]||a.tipo)} · ${canal}</div>
+        <div style="color:#7C8AAE;font-size:11px">${a.em?new Date(a.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}):''}${a.por?` · por ${escM(a.por)}`:''}${a.detalhe?` · ${escM(a.detalhe)}`:''}</div>
+      </div>
+    </div>`;
+  }).join('');
+  return `
+    <div class="card">
+      <p class="field-label" style="margin-bottom:8px">Avisos ao solicitante</p>
+      ${enviando?`<div style="color:#8FC1EA;font-size:12px;font-weight:700;margin-bottom:8px">⏳ Enviando aviso ao solicitante…</div>`:''}
+      ${falhou?`<div class="erro" style="margin-bottom:8px">⚠ O último aviso não foi entregue: o solicitante não tem notificação ativa nem e-mail válido. Avise por outro meio (telefone).</div>`:''}
+      ${m.retiradaConfirmadaEm?`<div class="success" style="margin-bottom:8px">✅ Retirada do veículo confirmada pelo solicitante em ${new Date(m.retiradaConfirmadaEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',year:'numeric',hour:'2-digit',minute:'2-digit'})}.</div>`
+        :(m.status==='concluido'?`<div style="color:#7C8AAE;font-size:12px;margin-bottom:8px">Aguardando o solicitante confirmar a retirada do veículo.</div>`:'')}
+      ${itens || (enviando?'':`<p style="color:#5C6889;font-size:12px">Nenhum aviso enviado ainda. O solicitante é avisado automaticamente ao iniciar, atualizar a resposta e concluir.</p>`)}
+    </div>`;
+}
+
+// Conversa da solicitação, vista pela ALE: mensagens da ALE à direita.
+function renderConversaManut(m){
+  const msgs = m.mensagens || [];
+  if(!msgs.length) return `<p style="color:#5C6889;font-size:12px;margin-bottom:12px">Nenhuma mensagem ainda. O gabinete e a locadora podem escrever pelo app; tudo fica registrado aqui.</p>`;
+  const lado = { ale:"ALE/RO – Transporte", gabinete: m.setor||"Gabinete", locadora:"Locadora" };
+  return `<div class="cv-lista">${msgs.map(x=>{
+    const nome = `${escM(lado[x.lado]||'')}${x.autor && x.lado!=='gabinete'?` · ${escM(x.autor)}`:''}`;
+    const quando = x.em ? new Date(x.em).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'}) : '';
+    return `<div class="cv-msg cv-${escM(x.lado)}"><small>${nome}</small>${escM(x.texto)}<time>${quando}</time></div>`;
+  }).join('')}</div>`;
+}
+
+async function enviarMensagemManut(id){
+  const texto = $("cv-texto")?.value?.trim();
+  if(!texto){ setErro("cv-erro","Escreva a mensagem."); return; }
+  const btn = $("cv-btn");
+  btn.disabled = true; btn.innerHTML = 'Enviando...';
+  try{
+    const anteriores = (manutencoes.find(x=>x.id===id)?.avisos||[]).length;
+    await api("POST",`/api/manutencoes/${encodeURIComponent(id)}/mensagens`, { texto });
+    window._avisoPendenteManut = { id, base: anteriores, desde: Date.now() };
+    await showDetalheManutencao(id);
+    $("cv-card")?.scrollIntoView({ block:"center" });
+  }catch(e){
+    setErro("cv-erro","Não foi possível enviar: "+e.message);
+    btn.disabled = false; btn.innerHTML = '💬 Enviar mensagem';
+  }
+}
+
+// Depois de salvar, o servidor envia o aviso em segundo plano: a tela de
+// detalhe recarrega sozinha algumas vezes até o aviso aparecer.
+function marcarAvisoPendente(anterior, atualizado){
+  const mudouStatus = (anterior?.status||'pendente') !== atualizado.status;
+  const mudouResposta = !!atualizado.respostaAtualizadaEm && atualizado.respostaAtualizadaEm !== anterior?.respostaAtualizadaEm;
+  if(mudouStatus || mudouResposta){
+    window._avisoPendenteManut = { id: atualizado.id, base: (atualizado.avisos||[]).length, desde: Date.now() };
+  }
+}
+
 async function renderManutencoes(){
   manutencoes = await loadManutencoes().catch(()=>[]);
   const buscaInicial = window._manutBuscaPendente || '';
@@ -2470,6 +2567,8 @@ async function renderManutencoes(){
   const andamento = manutencoes.filter(m=>m.status==='andamento').length;
   const concluidas = manutencoes.filter(m=>m.status==='concluido').length;
   const atrasadas = manutencoes.filter(m=>m.status!=='concluido' && diasEmAbertoManut(m)>=SLA_MANUT_DIAS).length;
+  const naoEntregues = manutencoes.filter(m=>ultimoAvisoManut(m)?.ok===false && !m.retiradaConfirmadaEm).length;
+  const novidades = manutencoes.filter(m=>m.naoLidaGestor).length;
   const tabStyle = (s)=> s===filtro
     ? 'padding:9px;border-radius:8px;border:1px solid #2E86D9;background:#2E86D922;color:#2E86D9;cursor:pointer;font-size:12px;font-weight:700'
     : 'padding:9px;border-radius:8px;border:1px solid #2C3550;background:transparent;color:#7C8AAE;cursor:pointer;font-size:12px;font-weight:700';
@@ -2483,6 +2582,8 @@ async function renderManutencoes(){
       <div class="kpi"><div class="kpi-label">Concluídas</div><div class="kpi-value" style="color:#81C784">${concluidas}</div></div>
     </div>
     ${atrasadas>0?`<div style="background:#FF9F1C15;border:1px solid #FF9F1C55;border-radius:10px;padding:10px 12px;margin-bottom:12px;color:#FF9F1C;font-size:12px;font-weight:700">⏰ ${atrasadas} solicitação(ões) em aberto há mais de ${SLA_MANUT_DIAS} dias</div>`:''}
+    ${novidades>0?`<button onclick="mudarFiltroManutencao('todas')" style="width:100%;text-align:left;background:#2E86D915;border:1px solid #2E86D966;border-radius:10px;padding:10px 12px;margin-bottom:12px;color:#8FC1EA;font-size:12px;font-weight:700;cursor:pointer">💬 ${novidades} solicitação(ões) com novidade (mensagem do gabinete ou da locadora, resposta da KL ou retirada confirmada). Toque para ver.</button>`:''}
+    ${naoEntregues>0?`<div style="background:#C0392B15;border:1px solid #C0392B55;border-radius:10px;padding:10px 12px;margin-bottom:12px;color:#FF9B8A;font-size:12px;font-weight:700">⚠ ${naoEntregues} solicitação(ões) com aviso não entregue ao solicitante — avise por outro meio.</div>`:''}
     <button class="btn btn-primary" style="margin-bottom:14px" onclick="showFormManutencao()">+ Registrar manutenção</button>
     <input id="mn-busca" value="${buscaInicial}" placeholder="🔍 Buscar por placa ou setor..."
       style="width:100%;background:#1C2333;border:1px solid #2C3550;border-radius:8px;padding:9px 12px;color:#fff;font-size:13px;outline:none;margin-bottom:8px"
@@ -2513,6 +2614,7 @@ function renderListaManutencoes(lista){
           <div class="sol-title">🔧 ${m.placa} — ${resumoServicos(m)}</div>
           <div class="sol-sub">${m.setor||'—'} · Solicitado em ${m.dataSolicitacao?new Date(m.dataSolicitacao).toLocaleDateString('pt-BR'):'—'}</div>
           ${atrasada?`<div style="color:#FF9F1C;font-size:11px;font-weight:700;margin-top:2px">⏰ Em aberto há ${diasEmAbertoManut(m)} dias</div>`:''}
+          ${linhaAvisoManut(m)}
         </div>
         ${badgeManut(st)}
       </button>`;
@@ -2864,6 +2966,24 @@ async function showDetalheManutencao(id){
   if(idx>=0) manutencoes[idx] = {...manutencoes[idx], ...m};
   const st = m.status||'pendente';
   const atrasada = st!=='concluido' && diasEmAbertoManut(m)>=SLA_MANUT_DIAS;
+  // Aviso ao solicitante ainda sendo enviado pelo servidor? Recarrega em instantes (até ~20s).
+  // Abriu a solicitação: apaga o selo de novidade do lado da ALE.
+  if(m.naoLidaGestor){
+    m.naoLidaGestor = false;
+    if(idx>=0) manutencoes[idx].naoLidaGestor = false;
+    api("POST",`/api/manutencoes/${encodeURIComponent(id)}/lida-equipe`).catch(()=>{});
+  }
+  const pend = window._avisoPendenteManut;
+  let enviando = false;
+  window._detalheManutAtual = id;
+  if(pend && pend.id===id){
+    if((m.avisos||[]).length > pend.base || Date.now()-pend.desde > 20000) window._avisoPendenteManut = null;
+    else {
+      enviando = true;
+      // Não recarrega se o gestor estiver escrevendo uma mensagem (não perde o texto).
+      setTimeout(()=>{ if(window._detalheManutAtual===id && $("mn-avisos") && !$("cv-texto")?.value) showDetalheManutencao(id); }, 2500);
+    }
+  }
   render(`
     <button class="volta-btn" onclick="session.role==='atendimento'?showManutencoesAtend():showGestor('manutencoes')">← Voltar</button>
     <div class="card">
@@ -2889,10 +3009,21 @@ async function showDetalheManutencao(id){
         <div class="data-item"><label>Data de resposta</label><p>${m.dataResposta?new Date(m.dataResposta).toLocaleDateString('pt-BR'):'—'}</p></div>
         <div class="data-item"><label>Registrado por</label><p>${m.registradoPor||'—'}</p></div>
       </div>
-      ${m.respostaEmpresa?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#5EEAD4">Resposta da empresa</p><p style="color:#C8D2EC;font-size:13px">${m.respostaEmpresa}</p></div>`:''}
-      ${m.obsConclusao?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#81C784">Serviço executado / observações</p><p style="color:#C8D2EC;font-size:13px">${m.obsConclusao}</p></div>`:''}
+      ${m.respostaEmpresa?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#5EEAD4">Resposta da empresa${m.respostaAtualizadaEm?` · atualizada em ${new Date(m.respostaAtualizadaEm).toLocaleString('pt-BR',{day:'2-digit',month:'2-digit',hour:'2-digit',minute:'2-digit'})}`:''}</p><p style="color:#C8D2EC;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere">${escM(m.respostaEmpresa)}</p></div>`:''}
+      ${m.obsConclusao?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#81C784">Serviço executado / observações</p><p style="color:#C8D2EC;font-size:13px;white-space:pre-wrap;overflow-wrap:anywhere">${escM(m.obsConclusao)}</p></div>`:''}
       ${m.pdfsResposta?.length?`<div style="margin-top:12px;padding-top:12px;border-top:1px solid #2C3550"><p class="field-label" style="color:#5EEAD4;margin-bottom:8px">Anexos da empresa</p>${m.pdfsResposta.map(p=>`<a href="${p.data}" download="${p.name}" style="display:flex;align-items:center;gap:8px;background:#10141F;border:1px solid #2C3550;border-radius:8px;padding:8px 10px;margin-bottom:6px;color:#5EEAD4;font-size:12px;text-decoration:none">📎 ${p.name}</a>`).join('')}</div>`:''}
     </div>
+    <div class="card" id="cv-card">
+      <div style="display:flex;justify-content:space-between;align-items:center;margin-bottom:10px">
+        <p class="field-label" style="margin:0">💬 Conversa com o gabinete e a locadora</p>
+        <button onclick="showDetalheManutencao('${id}')" style="background:none;border:none;color:#8FC1EA;font-size:12px;cursor:pointer">↻ Atualizar</button>
+      </div>
+      ${renderConversaManut(m)}
+      <textarea class="field-textarea" id="cv-texto" rows="3" maxlength="2000" style="margin-bottom:8px" placeholder="Escreva para o gabinete e a locadora..."></textarea>
+      <div id="cv-erro"></div>
+      <button class="btn btn-primary" id="cv-btn" onclick="enviarMensagemManut('${id}')">💬 Enviar mensagem</button>
+    </div>
+    <div id="mn-avisos">${renderAvisosManut(m, enviando)}</div>
     <div style="display:flex;flex-wrap:wrap;gap:8px">
       ${st==='pendente'?`<button onclick="showIniciarManutencao('${id}')" style="flex:1;min-width:110px;padding:10px;border-radius:8px;border:1px solid #00C2A8;background:#00C2A822;color:#5EEAD4;cursor:pointer;font-size:12px;font-weight:700">▶ Iniciar</button>`:''}
       ${st==='andamento'?`<button onclick="showIniciarManutencao('${id}')" style="flex:1;min-width:110px;padding:10px;border-radius:8px;border:1px solid #00C2A8;background:#00C2A822;color:#5EEAD4;cursor:pointer;font-size:12px;font-weight:700">✏ Atualizar resposta</button>`:''}
@@ -2912,9 +3043,11 @@ function showIniciarManutencao(id){
     <div style="font-weight:800;font-size:16px;margin-bottom:16px">${jaAndamento?'✏ Atualizar resposta da empresa':'▶ Iniciar Manutenção'}</div>
     <div class="card">
       <div style="color:#7C8AAE;font-size:13px;margin-bottom:12px">🔧 ${m.placa} — ${resumoServicos(m)}</div>
-      <label class="field-label">Resposta da empresa (opcional)</label>
-      <textarea class="field-textarea" id="mn-resp-empresa" rows="3" placeholder="Ex: Empresa confirmou, agendado para sexta-feira...">${m.respostaEmpresa||''}</textarea>
-      <p style="color:#7C8AAE;font-size:11px;margin-top:-8px;margin-bottom:12px">O gabinete solicitante vê essa resposta no app dele.</p>
+      <label class="field-label">Resposta da empresa${jaAndamento?'':' (opcional)'}</label>
+      <textarea class="field-textarea" id="mn-resp-empresa" rows="5" placeholder="Cole aqui a mensagem que a KL mandou (oficina, endereço, data...)">${escM(m.respostaEmpresa||'')}</textarea>
+      <p style="color:#7C8AAE;font-size:11px;margin-top:-8px;margin-bottom:12px">${jaAndamento
+        ? '🔔 Se a resposta mudar, o gabinete solicitante é avisado automaticamente da atualização (notificação no celular ou e-mail).'
+        : '🔔 Ao marcar como em andamento, o gabinete solicitante é avisado automaticamente com esta resposta (notificação no celular ou e-mail).'}</p>
       <div id="mn-ini-erro" style="margin-top:8px"></div>
       <button class="btn btn-primary" style="margin-top:14px" onclick="confirmarIniciarManutencao('${id}')">${jaAndamento?'💾 Salvar resposta':'▶ Marcar como Em andamento'}</button>
     </div>
@@ -2923,10 +3056,18 @@ function showIniciarManutencao(id){
 
 async function confirmarIniciarManutencao(id){
   const respostaEmpresa = $("mn-resp-empresa")?.value?.trim()||'';
+  const anterior = manutencoes.find(x=>x.id===id);
+  if(anterior?.status==='andamento' && respostaEmpresa===(anterior.respostaEmpresa||'').trim()){
+    setErro("mn-ini-erro","A resposta não mudou — nada para atualizar."); return;
+  }
+  if(anterior?.status==='andamento' && !respostaEmpresa){
+    setErro("mn-ini-erro","A resposta não pode ficar vazia."); return;
+  }
   try{
     const atualizado = await updateManutencao(id, { status:'andamento', respostaEmpresa });
     const idx = manutencoes.findIndex(x=>x.id===id);
     if(idx>=0) manutencoes[idx]=atualizado;
+    marcarAvisoPendente(anterior, atualizado);
     showDetalheManutencao(id);
   }catch(e){ setErro("mn-ini-erro","Erro ao atualizar: "+e.message); }
 }
@@ -2942,8 +3083,9 @@ function showConcluirManutencao(id){
       <div style="color:#7C8AAE;font-size:13px;margin-bottom:12px">🔧 ${m.placa} — ${resumoServicos(m)}</div>
       <label class="field-label">Data de resposta/conclusão *</label>
       <input type="date" class="field-input" id="mn-data-resp" value="${hoje}"/>
-      <label class="field-label">Serviço executado / observações</label>
-      <textarea class="field-textarea" id="mn-obs-concl" rows="3" placeholder="O que foi executado pela empresa (opcional)"></textarea>
+      <label class="field-label">Resposta da empresa na conclusão / serviço executado</label>
+      <textarea class="field-textarea" id="mn-obs-concl" rows="5" placeholder="Cole aqui a mensagem da KL informando a conclusão (opcional)"></textarea>
+      <p style="color:#7C8AAE;font-size:11px;margin-top:-8px;margin-bottom:12px">🔔 Ao concluir, o gabinete solicitante é avisado automaticamente com este texto e pode confirmar a retirada do veículo no app.</p>
       <div id="mn-concl-erro" style="margin-top:8px"></div>
       <button class="btn btn-primary" style="margin-top:14px" onclick="concluirManutencao('${id}')">✅ Marcar como concluído</button>
     </div>
@@ -2956,9 +3098,11 @@ async function concluirManutencao(id){
   const obs = $("mn-obs-concl")?.value?.trim()||'';
   try{
     const patch = { status:'concluido', dataResposta: new Date(dataResp).getTime(), obsConclusao: obs };
+    const anterior = manutencoes.find(x=>x.id===id);
     const atualizado = await updateManutencao(id, patch);
     const idx = manutencoes.findIndex(x=>x.id===id);
     if(idx>=0) manutencoes[idx]=atualizado;
+    marcarAvisoPendente(anterior, atualizado);
     showDetalheManutencao(id);
   }catch(e){ setErro("mn-concl-erro","Erro ao concluir: "+e.message); }
 }

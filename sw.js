@@ -1,4 +1,4 @@
-const CACHE = 'frota-conecta-v11';
+const CACHE = 'frota-conecta-v12';
 const ASSETS = [
   '/frota-app/',
   '/frota-app/index.html',
@@ -38,20 +38,27 @@ self.addEventListener('push', e => {
     badge: '/frota-app/icon-192.png',
     data: { url: data.url || '/frota-app/' },
   };
+  // Uma notificação por solicitação: a mais nova substitui a anterior e avisa de novo.
+  if (data.tag) { options.tag = data.tag; options.renotify = true; }
   e.waitUntil(self.registration.showNotification(title, options));
 });
 
+// Ao tocar na notificação: se a página certa já estiver aberta, traz para frente
+// e pede para abrir a solicitação; senão, abre a página já na solicitação.
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const url = e.notification.data?.url || '/frota-app/';
-  e.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-      for (const client of list) {
-        if (client.url.includes('index.html') || client.url.endsWith('/frota-app/')) {
-          if ('focus' in client) return client.focus();
-        }
+  const alvo = new URL(e.notification.data?.url || '/frota-app/', self.location.origin);
+  const pagina = p => (p.endsWith('/') ? p + 'index.html' : p);
+  e.waitUntil((async () => {
+    const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of list) {
+      if (pagina(new URL(client.url).pathname) === pagina(alvo.pathname) && 'focus' in client) {
+        await client.focus();
+        const id = alvo.searchParams.get('id');
+        if (id) client.postMessage({ type: 'abrir-solicitacao', id });
+        return;
       }
-      if (clients.openWindow) return clients.openWindow(url);
-    })
-  );
+    }
+    if (clients.openWindow) return clients.openWindow(alvo.href);
+  })());
 });

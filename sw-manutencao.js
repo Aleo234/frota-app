@@ -1,4 +1,4 @@
-const CACHE = 'frota-manutencao-v1';
+const CACHE = 'frota-manutencao-v2';
 const ASSETS = [
   '/frota-app/manutencao.html',
   '/frota-app/icon-192.png',
@@ -36,18 +36,26 @@ self.addEventListener('push', e => {
     badge: '/frota-app/icon-192.png',
     data: { url: data.url || '/frota-app/manutencao.html' },
   };
+  // Uma notificação por solicitação: a mais nova substitui a anterior e avisa de novo.
+  if (data.tag) { options.tag = data.tag; options.renotify = true; }
   e.waitUntil(self.registration.showNotification(title, options));
 });
 
+// Ao tocar na notificação: se o app já estiver aberto, traz para frente e
+// abre a solicitação; senão, abre o app já na solicitação (…manutencao.html?id=…).
 self.addEventListener('notificationclick', e => {
   e.notification.close();
-  const url = e.notification.data?.url || '/frota-app/manutencao.html';
-  e.waitUntil(
-    clients.matchAll({ type: 'window', includeUncontrolled: true }).then(list => {
-      for (const client of list) {
-        if (client.url.includes('manutencao.html') && 'focus' in client) return client.focus();
+  const alvo = new URL(e.notification.data?.url || '/frota-app/manutencao.html', self.location.origin);
+  e.waitUntil((async () => {
+    const list = await clients.matchAll({ type: 'window', includeUncontrolled: true });
+    for (const client of list) {
+      if (client.url.includes('manutencao.html') && 'focus' in client) {
+        await client.focus();
+        const id = alvo.searchParams.get('id');
+        if (id) client.postMessage({ type: 'abrir-solicitacao', id });
+        return;
       }
-      if (clients.openWindow) return clients.openWindow(url);
-    })
-  );
+    }
+    if (clients.openWindow) return clients.openWindow(alvo.href);
+  })());
 });
